@@ -16,24 +16,6 @@ procedure Check_Sitefetchlib is
    use Ada.Text_IO;
    use GNAT.OS_Lib;
 
-   --  -u sitefetch-domains.adb scopes the proof to sitefetchlib's own SPARK unit.
-   --  sitefetchlib.gpr withs ../regexp/regexp.gpr, and without -u gnatprove analyses
-   --  the whole closure -- including regexp's thousands of VCs -- which cannot finish
-   --  inside the 6-hour CI job limit (that, not this crate's own proof, is why the run
-   --  was cancelled). regexp proves itself in its own CI. Scoped, this unit proves
-   --  100% at --level=4 in ~12s. -j0 parallelises; --timeout caps each VC.
-   Gnatprove_Check_Args : constant Argument_List :=
-     [1 => new String'("exec"),
-      2 => new String'("--"),
-      3 => new String'("gnatprove"),
-      4 => new String'("-P"),
-      5 => new String'("sitefetchlib.gpr"),
-      6 => new String'("-u"),
-      7 => new String'("sitefetch-domains.adb"),
-      8 => new String'("--level=4"),
-      9 => new String'("-j0"),
-      10 => new String'("--timeout=20")];
-
    GNAT_Version_Check_Args : constant Argument_List :=
      [1 => new String'("exec"),
       2 => new String'("--"),
@@ -58,6 +40,36 @@ procedure Check_Sitefetchlib is
    Checks : constant Project_Tools.Release_Checks.Checker :=
      Project_Tools.Release_Checks.Create (Root);
 
+   --  -u sitefetch-domains.adb scopes the proof to sitefetchlib's own SPARK unit.
+   --  sitefetchlib.gpr withs ../regexp/regexp.gpr, and without -u gnatprove analyses
+   --  the whole closure -- including regexp's thousands of VCs -- which cannot finish
+   --  inside the 6-hour CI job limit (that, not this crate's own proof, is why the run
+   --  was cancelled). regexp proves itself in its own CI. Scoped, this unit proves
+   --  100% at --level=4 in ~12s. -j0 parallelises; --timeout caps each VC.
+   --  Z3 goes first: it settles the nonlinear-arithmetic checks CVC5 can spend
+   --  thousands of steps on, and CVC5 still follows for the rest; Alt-Ergo stays
+   --  last, where its fast failures cost nothing.
+   --  --memcached-server=file:<dir> (no server involved) keeps every proved result
+   --  in obj/gnatprove-cache and reuses it on later runs, so after an edit only the
+   --  touched checks are proved again; CI saves and restores that folder between
+   --  runs. The path must be absolute and the folder must exist (created in
+   --  Run_Gnatprove_Check).
+   Gnatprove_Cache : constant String :=
+     Ada.Directories.Full_Name (Root) & "/obj/gnatprove-cache";
+   Gnatprove_Check_Args : constant Argument_List :=
+     [1 => new String'("exec"),
+      2 => new String'("--"),
+      3 => new String'("gnatprove"),
+      4 => new String'("-P"),
+      5 => new String'("sitefetchlib.gpr"),
+      6 => new String'("-u"),
+      7 => new String'("sitefetch-domains.adb"),
+      8 => new String'("--level=4"),
+      9 => new String'("-j0"),
+      10 => new String'("--timeout=20"),
+      11 => new String'("--prover=z3,cvc5,altergo"),
+      12 => new String'("--memcached-server=file:" & Gnatprove_Cache)];
+
    function Alr_Path return String is
    begin
       Project_Tools.Processes.Require_Command
@@ -69,6 +81,7 @@ procedure Check_Sitefetchlib is
 
    procedure Run_Gnatprove_Check is
    begin
+      Ada.Directories.Create_Path (Gnatprove_Cache);
       Project_Tools.Release_Checks.Run
         (Label   => "run sitefetchlib GNATprove release check",
          Dir     => Root,
